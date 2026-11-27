@@ -15,7 +15,7 @@ return {
 
     -- Reusable auto-format function
     local function setup_auto_format(client, bufnr, with_organize_imports)
-      if client.supports_method("textDocument/formatting") then
+      if client:supports_method("textDocument/formatting") then
         vim.api.nvim_clear_autocmds({ group = augroup, buffer = bufnr })
         vim.api.nvim_create_autocmd("BufWritePre", {
           group = augroup,
@@ -147,13 +147,13 @@ return {
     -- Go
     vim.lsp.config("gopls", {
       -- Run gopls with Go modules disabled only for wearedev.
-      cmd = (function()
-        local cwd = vim.fn.getcwd()
-        if string.find(cwd, "wearedev") then
-          return { "env", "GO111MODULE=off", "gopls", "-remote=auto" }
-        end
-        return { "gopls", "-remote=auto" }
-      end)(),
+      -- cmd = (function()
+      --   local cwd = vim.fn.getcwd()
+      --   if string.find(cwd, "wearedev") then
+      --     return { "env", "GO111MODULE=off", "gopls", "-remote=auto" }
+      --   end
+      --   return { "gopls", "-remote=auto" }
+      -- end)(),
 
       settings = {
         gopls = {
@@ -166,7 +166,6 @@ return {
           },
           buildFlags = { "-tags=integration" }, -- for LSP support in integration tests
           staticcheck = true,
-          expandWorkspaceToModule = false,
           -- Organize imports. Groups imports by Monzo versus not-Monzo.
           -- Equivalent to local flag with goimports
           ["local"] = "github.com/monzo/wearedev",
@@ -174,17 +173,17 @@ return {
       },
 
       -- Special root dir finding function for wearedev
-      root_dir = function(bufnr, cb)
-        local buffer_filepath = vim.api.nvim_buf_get_name(bufnr)
-        local root_markers = {
-          --"main.go",
-          "README.md",
-          "go.mod",
-          "LICENSE",
-        } -- Add more as needed
-        local root_directory = lspconfig.util.root_pattern(root_markers)(buffer_filepath)
-        cb(root_directory)
-      end,
+      -- root_dir = function(bufnr, cb)
+      --   local buffer_filepath = vim.api.nvim_buf_get_name(bufnr)
+      --   local root_markers = {
+      --     --"main.go",
+      --     "README.md",
+      --     "go.mod",
+      --     "LICENSE",
+      --   } -- Add more as needed
+      --   local root_directory = lspconfig.util.root_pattern(root_markers)(buffer_filepath)
+      --   cb(root_directory)
+      -- end,
       -- Doubly make sure we don't use root of repo as root dir
       ignoredRootPaths = { "$HOME/src/github.com/monzo/wearedev/" },
 
@@ -207,6 +206,49 @@ return {
           tidy = true,
         },
       },
+    })
+
+    local go_dependency_dirs
+    local function is_go_dependency(path)
+      go_dependency_dirs = go_dependency_dirs
+        or vim.split(vim.trim(vim.fn.system({ "go", "env", "GOROOT", "GOMODCACHE" })), "\n")
+      for _, dir in ipairs(go_dependency_dirs) do
+        if dir ~= "" and vim.startswith(path, dir .. "/") then
+          return true
+        end
+      end
+      return false
+    end
+
+    -- Module-mode gopls, so go-to-definition stays inside git worktrees.
+    -- vim.lsp.config deep-merges this over the block above.
+    vim.lsp.config("gopls", {
+      -- gopls-monzo (github.com/monzo/tools-fork) lazily loads wearedev instead of loading the whole monorepo
+      -- on startup, which takes minutes with stock gopls.
+      cmd = {
+        vim.fn.executable("gopls-monzo") == 1 and "gopls-monzo" or "gopls",
+        "-remote=auto",
+        "-remote.debug=localhost:6060",
+        "-remote.logfile=/tmp/gopls-daemon.log",
+        "-rpc.trace",
+      },
+      -- cmd = { "gopls", "-remote=auto" },
+      -- cmd = { "gopls" },
+      settings = {
+        gopls = {
+          directoryFilters = { "-**/node_modules", "-vendor", "-manifests", "-static-check-rules" },
+        },
+      },
+      -- Root at the checkout's go.mod; gopls-monzo makes that cheap for wearedev.
+      root_dir = function(bufnr, cb)
+        local path = vim.api.nvim_buf_get_name(bufnr)
+        local client = vim.lsp.get_clients({ name = "gopls" })[1]
+        -- GOROOT and module cache files have their own go.mod, so attach them to the current client instead.
+        if client and is_go_dependency(path) then
+          return cb(client.root_dir)
+        end
+        cb(vim.fs.root(path, "go.mod"))
+      end,
     })
     --protobuf, experimental
     vim.lsp.config("buf_ls", {
@@ -253,6 +295,8 @@ return {
 
     -- This triggers the lsp setup on startup. Without this I need to do :e on a file to start the
     -- relevant lsp.
-    vim.api.nvim_exec_autocmds("FileType", {})
+    if vim.api.nvim_buf_is_loaded(0) then
+      vim.api.nvim_exec_autocmds("FileType", {})
+    end
   end,
 }
