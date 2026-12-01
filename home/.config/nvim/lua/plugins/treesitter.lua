@@ -18,6 +18,8 @@ return {
 				"markdown",
 				"markdown_inline",
 				"proto",
+				"rust",
+				"toml",
 			}
 			local missing = vim.tbl_filter(function(lang)
 				return not vim.list_contains(installed, lang)
